@@ -78,26 +78,28 @@ function App() {
       const summary = extractText(ticketData.summary) || "Untitled Decision";
       const description = extractText(ticketData.description) || "No description provided.";
       const comments = Array.isArray(ticketData.comments) && ticketData.comments.length > 0
-        ? `<ul>${ticketData.comments.map((comment, idx) => {
-          const author = comment?.author?.displayName || comment?.author || `Comment ${idx + 1}`;
-          const bodyText = extractText(comment?.body || comment?.text || comment) || "";
-          return `<li><strong>${escapeXml(author)}:</strong> ${escapeXml(bodyText)}</li>`;
-        }).join("")}</ul>`
-        : "<p>No comments on this ticket yet.</p>";
+        ? ticketData.comments.map((comment, idx) => ({
+          author: comment?.author?.displayName || comment?.author || `Comment ${idx + 1}`,
+          created: comment.created || "",
+          bodyText: extractText(comment?.body || comment?.text || comment) || "",
+        }))
+        : [];
       const title = `ADR: ${issueKey} - ${summary}`;
-      const adrContent = `
-        <h2>Decision Context</h2>
-        <p><strong>Jira issue:</strong> ${escapeXml(issueKey)}</p>
-        <p><strong>Summary:</strong> ${escapeXml(summary)}</p>
-        <h2>Problem &amp; Description</h2>
-        <p>${escapeXml(description)}</p>
-        <h2>Discussion &amp; Comments</h2>
-        ${comments}
-      `;
+      const normalizedTicketData = {
+        issueKey,
+        summary: summary,
+        status: ticketData.status || "Unknown",
+        assignee: ticketData.assignee || "Unassigned",
+        description: description,
+        comments: comments,
+        sourceUrl: ticketData.sourceUrl || ticketData.url || "",
+      };
+
       const res = await invoke("publishADR", {
         spaceKey: selectedSpaceKey,
         title,
-        adrContent
+        ticketData: normalizedTicketData,
+        issueId: issueKey,
       });
 
       if(res?.success) {

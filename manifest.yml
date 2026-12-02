@@ -1,4 +1,8 @@
 modules:
+  llm:
+    - key: adr-synthesizer-llm
+      model:
+        - claude
   jira:issuePanel:
     - key: decisionvault-issue-panel
       resource: main
