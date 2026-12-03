@@ -84,6 +84,7 @@ resources:
 permissions:
   scopes:
     - read:jira-work
+    - write:jira-work
     - read:space:confluence
     - write:page:confluence
     - read:page:confluence

@@ -32,6 +32,55 @@ async function fetchConfluenceSpaces() {
   }));
 }
 
+async function linkADRToJiraIssue(issueKey, pageTitle, pageUrl, isUpdated) {
+  const actionLabel = isUpdated ? "updated" : "published";
+  const body = {
+    body: {
+      type: "doc",
+      version: 1,
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: `DecisionVault AI ${actionLabel} an ADR for this issue: `,
+            },
+            {
+              type: "text",
+              text: pageTitle,
+              marks: [
+                {
+                  type: "link",
+                  attrs: {
+                    href: pageUrl
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  };
+
+  const response = await api.asApp().requestJira(route`/rest/api/3/issue/${issueKey}/comment`, {
+    method: "POST",
+    headers: {
+      "Accept": "application/json",
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(body)
+  });
+
+  if(!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`Failed to link ADR on Jira issue (${response.status}): ${errorText}`);
+  }
+
+  return await response.json();
+}
+
 async function createConfluenceADR(spaceKey, title, adrContent) {
   const spaces = await fetchConfluenceSpaces();
   const targetSpace = spaces.find(
@@ -136,6 +185,7 @@ async function createConfluenceADR(spaceKey, title, adrContent) {
     success: true,
     pageId: data.id,
     title: data.title,
+    actionLabel,
     webUrl: data._links?.base && data._links?.webui ? `${data._links.base}${data._links.webui}` : `Page ${actionLabel} with ID : ${data.id}`
   };
   
@@ -430,7 +480,26 @@ resolver.define('publishADR', async (req) => {
     status: normalizedStatus,
     sourceUrl: sourceTicket.sourceUrl || "",
   });
-  return await createConfluenceADR(spaceKey, title, finalStorageXhtml);
+
+  const publishResult = await createConfluenceADR(spaceKey, title, finalStorageXhtml)
+
+  const pageUrl = publishResult?.webUrl || publishResult?.url || "";
+  const pageTitle = publishResult?.title || title;
+  const isUpdated = publishResult?.actionLabel === "updated";
+  let jiraCommentPosted = false;
+
+  if(normalizedIssueKey && pageUrl.startsWith("http")) {
+    try {
+      await linkADRToJiraIssue(normalizedIssueKey, pageTitle, pageUrl, isUpdated);
+      jiraCommentPosted = true;
+    }catch (e) {
+      console.error("Failed to post ADR link comment to Jira: ", e);
+    }
+  }
+  return {
+    ...publishResult,
+    jiraCommentPosted
+  };
 });
 
 export const handler = resolver.getDefinitions();
