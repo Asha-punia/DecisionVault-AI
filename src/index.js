@@ -1,7 +1,133 @@
 import { chat } from '@forge/llm';
 import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
+import { kvs } from '@forge/kvs';
+
 const resolver = new Resolver();
+const DECISION_STORE_PREFIX = "decisions:";
+
+function getDecisionStoreKey(projectKey) {
+  const normalized = String(projectKey || "").trim().toUpperCase();
+  return `${DECISION_STORE_PREFIX}${normalized}`;
+}
+
+function extractProjectAndIssueContext(issue, fallbackIssueKey = "") {
+  const issueKey = String(issue?.key || fallbackIssueKey || "").trim().toUpperCase();
+  const rawProjectKey = issue?.fields?.project?.key || (issueKey.includes("-") ? issueKey.split("-")[0] : "");
+  const projectKey = String(rawProjectKey || "").trim().toUpperCase();
+  const projectId = issue?.fields?.project?.id ? String(issue.fields.project.id) : null;
+  const issueSummary = String(issue?.fields?.summary || "").trim();
+  return {
+    projectKey,
+    projectId,
+    issueKey,
+    issueSummary,
+  };
+}
+
+function buildFinalDecisionSignature({
+  adr = {},
+  issueKey = "",
+  title = "",
+  spaceKey = "",
+  pageId = null,
+  pageUrl = ""
+}) {
+  const normalizedIssueKey = String(issueKey || "").trim().toUpperCase();
+  const normalizedSpaceKey = String(spaceKey || "").trim().toUpperCase();
+  const cleanTitle = String(title || "").trim();
+  const finalDecision = String(adr?.executiveSummary?.finalDecision || cleanTitle).trim();
+  const selectedOptions = Array.isArray(adr?.optionsEvaluated)
+    ? adr.optionsEvaluated
+      .filter((option) => String(option?.verdict || "").trim().toLowerCase() === "selected")
+      .map((option) => String(option?.option || "").trim())
+      .filter(Boolean)
+    : [];
+
+  return {
+    id: `${normalizedIssueKey || "UNKNOWN"}:${normalizedSpaceKey || "DEFAULT"}:${pageId || cleanTitle}`,
+    issueKey: normalizedIssueKey,
+    title: cleanTitle,
+    spaceKey: normalizedSpaceKey,
+    pageId: pageId ? String(pageId) : null,
+    pageUrl: String(pageUrl || "").trim(),
+    lifeCycleStatus: "active", // "active" | "superseded"
+    supersededBy: null,
+    supersedes: [],
+    updatedAt: new Date().toISOString(),
+    finalDecision: {
+      finalDecision: finalDecision,
+      selectedOptions
+    }
+  };
+}
+
+async function getProjectDecisions(projectKey) {
+  const normalizedKey = String(projectKey || "").trim().toUpperCase();
+  if(!normalizedKey) return [];
+  const key = getDecisionStoreKey(normalizedKey);
+  const stored = await kvs.get(key);
+  return Array.isArray(stored) ? stored : [];
+}
+
+async function upsertProjectDecision(projectKey, entry) {
+  const normalizedKey = String(projectKey || "").trim().toUpperCase();
+  
+  if(!normalizedKey || !entry) {
+    return [];
+  }
+
+  const key = getDecisionStoreKey(normalizedKey);
+  const existing = await getProjectDecisions(normalizedKey);
+
+  const matchIndex = existing.findIndex(
+    (item) =>
+      item.id === entry.id ||
+      (item.issueKey && entry.issueKey && item.issueKey === entry.issueKey && (item.spaceKey || "") === (entry.spaceKey || "")) 
+  );
+
+  const updatedEntry = {
+    ...entry,
+    updatedAt: new Date().toISOString()
+  };
+
+  let nextList;
+
+  if(matchIndex >= 0) {
+    nextList = [...existing];
+    nextList[matchIndex] = {
+      ...existing[matchIndex],
+      ...updatedEntry,
+      lifeCycleStatus: updatedEntry.lifeCycleStatus || existing[matchIndex].lifeCycleStatus || "active"
+    };
+  }else {
+    nextList = [...existing, updatedEntry];
+  }
+
+  await kvs.set(key, nextList);
+  return nextList;
+}
+
+async function markDecisionSuperseded(projectKey, targetEntryId, supersededByIssueKey) {
+  const normalizedKey = String(projectKey || "").trim().toUpperCase();
+  if(!normalizedKey || !targetEntryId) return [];
+
+  const key = getDecisionStoreKey(normalizedKey);
+  const existing = await getProjectDecisions(normalizedKey);
+
+  const nextList = existing.map((item) => {
+    if(item.id !== targetEntryId) return item;
+    return {
+      ...item,
+      lifeCycleStatus: "superseded",
+      supersededBy: String(supersededByIssueKey || "").trim().toUpperCase(),
+      updatedAt: new Date().toISOString(),
+    };
+  });
+
+  await kvs.set(key, nextList);
+  return nextList;
+}
 
 async function fetchJiraIssueDetails(issueId) {
   const response = await api.asUser().requestJira(route`/rest/api/3/issue/${issueId}?fields=summary,description,comment,status,assignee`);

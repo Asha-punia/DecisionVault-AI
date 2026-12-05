@@ -83,6 +83,7 @@ resources:
     path: static/hello-world/build
 permissions:
   scopes:
+    - storage:app
     - read:jira-work
     - write:jira-work
     - read:space:confluence
