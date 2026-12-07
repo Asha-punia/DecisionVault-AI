@@ -6,6 +6,36 @@ import { kvs } from '@forge/kvs';
 const resolver = new Resolver();
 const DECISION_STORE_PREFIX = "decisions:";
 
+function parseChatJsonResponse(response) {
+  const content =
+    typeof response === "string"
+      ? response
+      : typeof response?.choices === "string"
+      ? response.choices
+      : Array.isArray(response?.choices)
+      ? response.choices[0]?.message?.content ?? response.choices[0]?.text ?? ""
+      : response?.content ?? response?.output_text ?? "";
+
+  const rawText = Array.isArray(content)
+    ? content
+        .filter((block) => block?.type === "text" || typeof block?.text === "string")
+        .map((block) => block.text)
+        .join("\n")
+    : typeof content === "string"
+    ? content
+    : "";
+
+  const cleanedJson = String(rawText || "")
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .replace(/,\s*([}\]])/g, "$1")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, " ")
+    .trim();
+
+  return JSON.parse(cleanedJson);
+}
+
 function getDecisionStoreKey(projectKey) {
   const normalized = String(projectKey || "").trim().toUpperCase();
   return `${DECISION_STORE_PREFIX}${normalized}`;
@@ -127,6 +157,196 @@ async function markDecisionSuperseded(projectKey, targetEntryId, supersededByIss
 
   await kvs.set(key, nextList);
   return nextList;
+}
+
+const STOP_WORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "into", "using",
+  "use", "will", "should", "must", "can", "are", "was", "were", "have",
+  "has", "had", "not", "but", "our", "all", "any", "each", "their", "them",
+  "adr", "decision", "architecture", "system", "service", "option", "selected",
+]);
+
+function extractMeaningfulTokens(text) {
+  return new Set(
+    String(text || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9+#.-]+/g, " ")
+      .split(/\s+/)
+      .filter((word) => word.length >= 3 && !STOP_WORDS.has(word))
+  );
+}
+
+function getEligibleDecisions(allDecisions = [], incomingSignature = {}) {
+  if(!Array.isArray(allDecisions) || allDecisions.length === 0) {
+    return [];
+  }
+
+  const incomingIssueKey = String(incomingSignature?.issueKey || "").trim().toUpperCase();
+  const incomingSpaceKey = String(incomingSignature?.spaceKey || "").trim().toUpperCase();
+
+  return allDecisions.filter((item) => {
+    if(!item || typeof item !== "object") return false;
+
+    const status = String(item.lifeCycleStatus || "").trim().toLowerCase();
+    if(status !== "active") return false;
+
+    const itemIssueKey = String(item?.issueKey || "").trim().toUpperCase();
+    const itemSpaceKey = String(item?.spaceKey || "").trim().toUpperCase();
+
+    if(incomingIssueKey && itemIssueKey === incomingIssueKey && (!incomingSpaceKey || !itemSpaceKey || incomingSpaceKey === itemSpaceKey)) {
+      return false;
+    }
+
+    return true;
+  });
+}
+
+function filterRelevantDecisionCandidates(allDecisions = [], incomingSignature = {}, maxCandidates = 12) {
+  const eligible = getEligibleDecisions(allDecisions, incomingSignature);
+  if(eligible.length === 0) {
+    return [];
+  }
+
+  const incomingText = [
+    incomingSignature?.title || "",
+    incomingSignature?.finalDecision?.finalDecision || "",
+    ...(incomingSignature?.finalDecision?.selectedOptions || [])
+  ].join(" ");
+
+  const incomingTokens = extractMeaningfulTokens(incomingText);
+
+  const incomingOptions = new Set(
+    (incomingSignature?.finalDecision?.selectedOptions || []).map((option) => String(option || "").trim().toLowerCase()).filter(Boolean)
+  );
+
+  const scored = eligible.map((item) => {
+    const candidateText = [
+      item?.title || "",
+      item?.finalDecision?.finalDecision || "",
+      ...(item?.finalDecision?.selectedOptions || [])
+    ].join(" ");
+
+    const candidateTokens = extractMeaningfulTokens(candidateText);
+    let overlapScore = 0;
+
+    for(const token of incomingTokens) {
+      if(candidateTokens.has(token)) {
+        overlapScore += 2;
+      }
+    }
+
+    for(const option of item.finalDecision?.selectedOptions || []) {
+      if(incomingOptions.has(String(option || "").trim().toLowerCase())) {
+        overlapScore += 4;
+      }
+    }
+
+    const updatedMs = Date.parse(item.updatedAt ||"") || 0;
+    return {item, overlapScore, updatedMs};
+  });
+
+  scored.sort((a,b) => {
+    if(b.overlapScore !== a.overlapScore) {
+      return b.overlapScore - a.overlapScore;
+    }
+    return b.updatedMs - a.updatedMs;
+  });
+
+  return scored.slice(0, maxCandidates).map((entry) => entry.item);
+}
+
+//llm conflict detection
+//guard clause and prompt builder
+
+function buildConflictDetectionPrompt(incomingSignature = {}, Candidates = []) {
+  const compactIncoming = {
+    issueKey: incomingSignature.issueKey || "",
+    title: incomingSignature.title || "",
+    pageUrl: incomingSignature.pageUrl || "",
+    finalDecision: incomingSignature.finalDecision?.finalDecision || "",
+    selectedOptions: incomingSignature.finalDecision?.selectedOptions || [],
+  };
+
+  const compactCandidates = Candidates.map((item) => ({
+    id: item.id || "",
+    issueKey: item.issueKey || "",
+    title: item.title || "",
+    pageUrl: item.pageUrl || "",
+    updatedAt: item.updatedAt || "",
+    finalDecision: item.finalDecision?.finalDecision || "",
+    selectedOptions: item.finalDecision?.selectedOptions || [],
+  }));
+
+  return [
+    "You are an architectural decision conflict detector for software engineering ADRs.",
+    "Compare the INCOMING_DECISION against EXISTING_ACTIVE_DECISIONS.",
+    "Flag a conflict ONLY when the incoming decision contradicts, reverses, replaces, or materially clashes with an existing active decision on the same architectural concern (such as database choice, auth strategy, API style, messaging/queueing, caching, or deployment/runtime).",
+    "Do NOT flag conflicts for unrelated domains or complementary additions.",
+    "For each conflict, classify conflictType as one of: 'contradicts', 'supersedes', 'overlaps', and severity as 'high' or 'medium'.",
+    "",
+    "INCOMING_DECISION:",
+    JSON.stringify(compactIncoming, null, 2),
+    "",
+    "EXISTING_ACTIVE_DECISIONS:",
+    JSON.stringify(compactCandidates, null, 2)
+  ].join("/n");
+}
+
+async function detectDecisionConflicts(incomingSignature = {}, Candidates = []) {
+  if(!Array.isArray(Candidates) || Candidates.length === 0) {
+    return { hasConflict: false, conflicts: [] };
+  }
+
+  const candidateById = new Map(Candidates.map((item) => [String(item.id || ""), item]));
+  const candidateByIssueKey = new Map(Candidates.map((item) => [String(item.issueKey || "").trim().toUpperCase(), item]));
+
+  const prompt = buildConflictDetectionPrompt(incomingSignature, Candidates);
+
+  const response = await chat({
+    model: "claude-3-7-sonnet=20250219",
+    messages: [
+      {
+        role: "system",
+        content: "Return ONLY valid JSON matching the required schema. No markdown fences or extra commentary."
+      },
+      {
+        role: "user",
+        content: prompt + '\n\nRespond with JSON: {"hasConflict": boolean, "conflicts": [{"existingDecisionId": string, "existingIssueKey": string, "conflictType": "contradicts"|"supersedes"|"overlaps", "severity": "high"|"medium", "reason": string, "recommendedAction": string}]}'
+      }
+    ]
+  });
+
+  const { parsed } = (() => {
+    try{
+      return parseChatJsonResponse(Response);
+    } catch(e) {
+      console.error("Conflict detector returned invalid JSON:", e?.message || e);
+      return { hasConflict: false, conflicts: [] };
+    }
+  });
+
+  const rawConflicts = Array.isArray(parsed?.conflicts) ? parsed.conflicts : [];
+
+  const validatedConflicts = rawConflicts.map((c) => {
+    const matched = candidateById.get(String(c?.existingDecisionId || "")) || candidateByIssueKey.get(String(c?.existingIssueKey || "").trim().toUpperCase());
+    if(!matched) return null;
+    return {
+      existingDecisionId: matched.id,
+      existingIssueKey: matched.issueKey,
+      existingTitle: matched.title,
+      existingPageUrl: matched.pageUrl,
+      existingFinalDecision: matched.finalDecision,
+      conflictType: ["contradicts", "supersedes", "overlaps"].includes(c?.conflictType) ? c.conflictType : "contradicts",
+      severity: ["high", "medium"].includes(c?.severity) ? c.severity : "medium",
+      reason: String(c?.reason || "").trim(),
+      recommendedAction: String(c?.recommendedAction || "").trim()
+    };
+  }).filter((item) => item && item.reason);
+
+  return {
+    hasConflict: validatedConflicts.length > 0,
+    conflicts: validatedConflicts
+  };
 }
 
 async function fetchJiraIssueDetails(issueId) {
@@ -415,38 +635,13 @@ async function synthesizeADR({issueKey, summary, status, assignee, description, 
     ],
   });
 
-  const content =
-    typeof response === "string"
-      ? response
-      : typeof response?.choices === "string"
-      ? response.choices
-      : Array.isArray(response?.choices)
-      ? response.choices[0]?.message?.content ?? response.choices[0]?.text ?? ""
-      : response?.content ?? response?.output_text ?? "";
-
-  const rawText = Array.isArray(content)
-    ? content
-        .filter((block) => block?.type === "text" || typeof block?.text === "string")
-        .map((block) => block.text)
-        .join("\n")
-    : typeof content === "string"
-    ? content
-    : "";
-
-  const cleanedJson = String(rawText || "")
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .replace(/,\s*([}\]])/g, "$1")
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, " ")
-    .trim();
-
   try {
-    return JSON.parse(cleanedJson);
-  }catch(e) {
-    console.error("Failed to parse LLM JSON output:", rawText);
+    return parseChatJsonResponse(response);
+  } catch(e) {
+    console.error("Failed to parse LLM JSON output:", e);
     throw new Error("AI synthesis returned invalid JSON format. Please retry.");
   }
+
 }
 
 function escapeXml(value) {
@@ -612,6 +807,23 @@ resolver.define('publishADR', async (req) => {
   const pageUrl = publishResult?.webUrl || publishResult?.url || "";
   const pageTitle = publishResult?.title || title;
   const isUpdated = publishResult?.actionLabel === "updated";
+
+  const incomingDecision = buildFinalDecisionSignature({
+    adr: adrData,
+    issueKey: normalizedIssueKey,
+    title: pageTitle,
+    spaceKey: spaceKey,
+    pageId: publishResult?.pageId || null,
+    pageUrl
+  });
+
+  const projectKey = sourceTicket?.projectKey || sourceTicket?.project?.key || sourceTicket?.fields?.project?.key || (normalizedIssueKey.includes("-") ? normalizedIssueKey.split("-")[0] : "");
+  const existingDecisions = await getProjectDecisions(projectKey);
+
+  const relevantCandidates = filterRelevantDecisionCandidates(existingDecisions, incomingDecision);
+  const conflictResult = await detectDecisionConflicts(incomingDecision, relevantCandidates);
+  await upsertProjectDecision(projectKey, incomingDecision);
+
   let jiraCommentPosted = false;
 
   if(normalizedIssueKey && pageUrl.startsWith("http")) {
@@ -624,8 +836,37 @@ resolver.define('publishADR', async (req) => {
   }
   return {
     ...publishResult,
-    jiraCommentPosted
+    jiraCommentPosted,
+    conflictResult
   };
+});
+
+resolver.define("supersedeDecision", async ({payload = {}}) => {
+  const projectKey = String(payload.projectKey || "").trim().toUpperCase();
+  const targetEntryId = String(payload.targetEntryId || "").trim();
+  const supersededByIssueKey = String(payload.supersededByIssueKey || "").trim().toUpperCase();
+
+  if(!projectKey || !targetEntryId || !supersededByIssueKey) {
+    return {
+      success: false,
+      error: "Missing projectKey, targetEntryId or supersededByIssueKey."
+    }
+  }
+
+  try {
+    const updatedList = await markDecisionSuperseded(projectKey, targetEntryId, supersededByIssueKey);
+    const updatedEntry = updatedList.find((item) => item.id === targetEntryId) || null;
+    return {
+      success: true,
+      supersededEntry: updatedEntry,
+      decisions: updatedList
+    }
+  } catch (e) {
+    return {
+      success: false,
+      error: e?.message || "Failed to mark decision as superseded."
+    }
+  }
 });
 
 export const handler = resolver.getDefinitions();

@@ -22,6 +22,11 @@ function App() {
   const [publishResult, setPublishResult] = useState(null);
   const [publishError, setPublishError] = useState("");
 
+  const [showConflict, setShowConflict] = useState(false);
+  const [supersedingId, setSupersedingId] = useState(null);
+  const [supersededIds, setSupersededIds] = useState([]);
+  const [supersedeError, setSupersedeError] = useState("");
+
   useEffect(() => {
     let isMounted = true;
     async function init() {
@@ -104,6 +109,10 @@ function App() {
 
       if(res?.success) {
         setPublishResult(res);
+        setSupersededIds([]);
+        setSupersedeError("");
+        const hasConflicts = Boolean(res?.conflictResult?.conflicts?.length > 0);
+        setShowConflict(hasConflicts);
       }else {
         setPublishError(typeof res?.error === "string" ? res.error : extractText(res?.error) || "Failed to publish ADR to Confluence.");
       }
@@ -113,7 +122,37 @@ function App() {
       setPublishing(false);
     }
   }
+
+  const handleSupersede = async (conflict) => {
+    const projectKey =
+     ticketData?.projectKey ||
+     ticketData?.project?.key || 
+     ticketData?.fields?.project?.key || 
+     (issueKey?.includes("-") ? issueKey.split("-")[0] : "")
+    ;
+
+    setSupersedeError("");
+    setSupersedingId(conflict.id);
+    try {
+      const res = await invoke("supersedeDecision", {
+        projectKey,
+        targetEntryId: conflict.id,
+        supersededByIssueKey: publishResult?.issueKey || issueKey
+      });
+      if(!res.success) {
+        setSupersedeError(res?.error || "Could not mark decision as superseded.");
+        return;
+      }
+      setSupersededIds((prev) => [...prev, conflict.id]);
+    }catch(e) {
+      setSupersedeError(e?.message || "Unexpected error while superseding.");
+    }finally {
+      setSupersedingId(null);
+    }
+  }
   
+  const conflicts = publishResult?.conflictResult?.conflicts || [];
+
   return (
     <div>
       <div>
@@ -219,6 +258,34 @@ function App() {
                   Open in Confluence
                 </a>
               )}
+            </div>
+          )}
+
+          {showConflict && conflicts.length > 0 && (
+            <div>
+              <div>
+                <h4>Potential Decision Conflict ({conflicts.length})</h4>
+                <button onClick={() => setShowConflict(false)}>Close</button>
+              </div>
+
+              {supersedeError && <p>{supersedeError}</p>}
+
+              {conflicts.map((conflict, idx) => {
+                const isSuperseded = supersededIds.includes(conflict.id);
+                const isSuperseding = supersedingId === conflict.id;
+
+                return (
+                  <div>
+                    <p>
+                      <strong>{conflict.title || conflict.issueKey || "Past Decision"}</strong>
+                    </p>
+                    {conflict.reason && <p>{conflict.reason}</p>}
+                    <button type="button" disabled={isSuperseded || isSuperseding} onClick={() => handleSupersede(conflict)}>
+                      {isSuperseded ? "Superseded check button" : isSuperseding ? "Superseding..." : "Supersede"}
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
