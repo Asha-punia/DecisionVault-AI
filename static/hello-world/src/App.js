@@ -86,7 +86,7 @@ function App() {
         ? ticketData.comments.map((comment, idx) => ({
           author: comment?.author?.displayName || comment?.author || `Comment ${idx + 1}`,
           created: comment.created || "",
-          bodyText: extractText(comment?.body || comment?.text || comment) || "",
+          body: extractText(comment?.body || comment?.bodyText || comment?.text || comment) || "",
         }))
         : [];
       const title = `ADR: ${issueKey} - ${summary}`;

@@ -303,7 +303,7 @@ async function detectDecisionConflicts(incomingSignature = {}, Candidates = []) 
   const prompt = buildConflictDetectionPrompt(incomingSignature, Candidates);
 
   const response = await chat({
-    model: "claude-3-7-sonnet=20250219",
+    model: "claude-sonnet-4-6",
     messages: [
       {
         role: "system",
@@ -358,7 +358,13 @@ async function fetchJiraIssueDetails(issueId) {
     status: data.fields?.status?.name || "Unknown",
     assignee: data.fields?.assignee?.displayName || "Unassigned",
     description: data.fields?.description || "No description provided for this ticket",
-    comments: data.fields?.comment?.comments ? data.fields.comment.comments.map(c => c.body) : [],
+    comments: Array.isArray(data.fields?.comment?.comments)
+      ? data.fields.comment.comments.map((c) => ({
+        auther: c.auther?.displayName || "unknown",
+        created: c.created || "",
+        body: c.body,
+      }))
+      : [],
   };
 }
 
@@ -764,7 +770,7 @@ resolver.define('publishADR', async (req) => {
   if(!spaceKey || !title) {
     throw new Error("Missing required spaceKey or title");
   }
-  const sourceTicket = ticketData || (issueId ? fetchJiraIssueDetails(issueId) : null);
+  const sourceTicket = ticketData || (issueId ? await fetchJiraIssueDetails(issueId) : null);
   if(!sourceTicket) {
     throw new Error("Missing ticketData or issueId");
   }
@@ -782,7 +788,7 @@ resolver.define('publishADR', async (req) => {
     return {
       auther: toPlainText(c?.auther) || `Commenter ${idx + 1}`,
       created: toPlainText(c?.created) || "",
-      body: toPlainText(c?.body),
+      body: toPlainText(c?.body !== undefined ? c.body : (c?.bodyText ?? c)),
     }
   });
 
