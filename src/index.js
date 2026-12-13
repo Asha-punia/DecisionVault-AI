@@ -2,9 +2,11 @@ import { chat } from '@forge/llm';
 import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
+import { Queue } from '@forge/events';
 
 const resolver = new Resolver();
 const DECISION_STORE_PREFIX = "decisions:";
+const adrQueue = new Queue({ key: 'adr-publish-queue'});
 
 function parseChatJsonResponse(response) {
   const content =
@@ -280,8 +282,8 @@ function buildConflictDetectionPrompt(incomingSignature = {}, Candidates = []) {
   return [
     "You are an architectural decision conflict detector for software engineering ADRs.",
     "Compare the INCOMING_DECISION against EXISTING_ACTIVE_DECISIONS.",
-    "Flag a conflict ONLY when the incoming decision contradicts, reverses, replaces, or materially clashes with an existing active decision on the same architectural concern (such as database choice, auth strategy, API style, messaging/queueing, caching, or deployment/runtime).",
-    "Do NOT flag conflicts for unrelated domains or complementary additions.",
+    "Flag a conflict whenever the incoming decision proposes a different technology, database, tool, or architectural pattern for the same or overlapping service/system/domain in an existing active decision (for example, choosing MongoDB for the order service when PostgreSQL is already active for payment/order services).",
+    "Do NOT flag conflicts for completely unrelated domains or strictly complementary additions that do not replace or contradict an active decision.",
     "For each conflict, classify conflictType as one of: 'contradicts', 'supersedes', 'overlaps', and severity as 'high' or 'medium'.",
     "",
     "INCOMING_DECISION:",
@@ -296,7 +298,7 @@ async function detectDecisionConflicts(incomingSignature = {}, Candidates = []) 
   if(!Array.isArray(Candidates) || Candidates.length === 0) {
     return { hasConflict: false, conflicts: [] };
   }
-
+  console.log("[BE][detectDecisionConflicts] start", {incomingIssueKey: incomingSignature?.issueKey, candidateCount:Array.isArray(Candidates) ? Candidates.length : 0});
   const candidateById = new Map(Candidates.map((item) => [String(item.id || ""), item]));
   const candidateByIssueKey = new Map(Candidates.map((item) => [String(item.issueKey || "").trim().toUpperCase(), item]));
 
@@ -316,32 +318,50 @@ async function detectDecisionConflicts(incomingSignature = {}, Candidates = []) 
     ]
   });
 
-  const { parsed } = (() => {
+  console.log("[conflict-llm-row]", JSON.stringify(response));
+
+  const parsed = (() => {
     try{
-      return parseChatJsonResponse(Response);
+      return parseChatJsonResponse(response);
     } catch(e) {
       console.error("Conflict detector returned invalid JSON:", e?.message || e);
       return { hasConflict: false, conflicts: [] };
     }
-  });
+  })();
 
   const rawConflicts = Array.isArray(parsed?.conflicts) ? parsed.conflicts : [];
 
+  console.log("[BE][detectDecisionConflicts] rawConflicts", {rawCount: rawConflicts.length, rawConflicts});
+
   const validatedConflicts = rawConflicts.map((c) => {
-    const matched = candidateById.get(String(c?.existingDecisionId || "")) || candidateByIssueKey.get(String(c?.existingIssueKey || "").trim().toUpperCase());
-    if(!matched) return null;
+    const rawId = String(c?.existingDecisionId || "").trim();
+    const rawKey = String(c?.existingIssueKey || "").trim().toUpperCase();
+    const baseKey = rawKey.split(":")[0].trim();
+
+    const matched =
+      (rawId && candidateById.get(rawId)) ||
+      (rawKey && candidateByIssueKey.get(rawKey)) ||
+      (baseKey && candidateByIssueKey.get(baseKey)) ||
+      null;
+    
+    const reasonText = String(c?.reason || "").trim();
+    if(!matched && rawKey && !rawKey) return null;
+    if(!reasonText) return null;
+
     return {
-      existingDecisionId: matched.id,
-      existingIssueKey: matched.issueKey,
-      existingTitle: matched.title,
-      existingPageUrl: matched.pageUrl,
-      existingFinalDecision: matched.finalDecision,
+      existingDecisionId: matched?.id || rawId,
+      existingIssueKey: matched?.issueKey || rawKey || "UNKNOWN",
+      existingTitle: matched?.title || String(c?.existingTitle || "").trim() || "Existing Decision",
+      existingPageUrl: matched?.pageUrl || "",
+      existingFinalDecision: matched?.finalDecision || "",
       conflictType: ["contradicts", "supersedes", "overlaps"].includes(c?.conflictType) ? c.conflictType : "contradicts",
       severity: ["high", "medium"].includes(c?.severity) ? c.severity : "medium",
-      reason: String(c?.reason || "").trim(),
+      reason: reasonText,
       recommendedAction: String(c?.recommendedAction || "").trim()
     };
-  }).filter((item) => item && item.reason);
+  }).filter(Boolean);
+
+  console.log("[BE][detectDecisionConflicts] results", {hasConflict: validatedConflicts.length > 0, conflictCount: validatedConflicts.length});
 
   return {
     hasConflict: validatedConflicts.length > 0,
@@ -350,7 +370,7 @@ async function detectDecisionConflicts(incomingSignature = {}, Candidates = []) 
 }
 
 async function fetchJiraIssueDetails(issueId) {
-  const response = await api.asUser().requestJira(route`/rest/api/3/issue/${issueId}?fields=summary,description,comment,status,assignee`);
+  const response = await api.asApp().requestJira(route`/rest/api/3/issue/${issueId}?fields=summary,description,comment,status,assignee`);
   const data = await response.json();
   return {
     issueKey: data.key || issueId,
@@ -369,7 +389,7 @@ async function fetchJiraIssueDetails(issueId) {
 }
 
 async function fetchConfluenceSpaces() {
-  const response = await api.asUser().requestConfluence(route`/wiki/api/v2/spaces?limit=50`);
+  const response = await api.asApp().requestConfluence(route`/wiki/api/v2/spaces?limit=50`);
   if(!response.ok) {
     const errorText = await response.text();
     console.error("fetchConfluenceSpaces failed:", response.status, errorText);
@@ -446,7 +466,7 @@ async function createConfluenceADR(spaceKey, title, adrContent) {
     "space-id": String(targetSpace.id),
     title: title,
   });
-  const lookupRes = await api.asUser().requestConfluence(
+  const lookupRes = await api.asApp().requestConfluence(
     route`/wiki/api/v2/pages?${lookupParams}`,
     {
       method: 'GET',
@@ -467,7 +487,7 @@ async function createConfluenceADR(spaceKey, title, adrContent) {
   let actionLabel;
   if(existingPage) {
     //update -- PUT
-    const pageRes = await api.asUser().requestConfluence(
+    const pageRes = await api.asApp().requestConfluence(
       route`/wiki/api/v2/pages/${existingPage.id}`,
       {
         method: 'GET',
@@ -496,7 +516,7 @@ async function createConfluenceADR(spaceKey, title, adrContent) {
         number: nextVersion,
       }
     };
-    response = await api.asUser().requestConfluence(route`/wiki/api/v2/pages/${existingPage.id}`, {
+    response = await api.asApp().requestConfluence(route`/wiki/api/v2/pages/${existingPage.id}`, {
       method: 'PUT',
       headers: {
         'Accept': 'application/json',
@@ -516,7 +536,7 @@ async function createConfluenceADR(spaceKey, title, adrContent) {
         value: adrContent
       }
     };
-    response = await api.asUser().requestConfluence(route`/wiki/api/v2/pages`, {
+    response = await api.asApp().requestConfluence(route`/wiki/api/v2/pages`, {
       method: 'POST',
       headers: {
         'Accept': 'application/json',
@@ -565,7 +585,8 @@ function toPlainText(input) {
   return "";
 }
 
-async function synthesizeADR({issueKey, summary, status, assignee, description, comments}) {
+async function synthesizeADR({issueKey, summary,  status, assignee, description, comments}) {
+  console.log("[BE][synthesizeADR] calling LLM", {issueKey, summary, commentCount: comments?.length || 0});
   const formattedComments = comments.length > 0
     ? comments.map((c, idx) => `[comment ${idx + 1} by ${c.author} on ${c.created}]: \n${c.body}`).join('\n\n')
     : 'No comments recorded on this ticket.';
@@ -642,9 +663,11 @@ async function synthesizeADR({issueKey, summary, status, assignee, description, 
   });
 
   try {
+    console.log("[BE][synthesizeADR] parsed ADR successfully", {issueKey});
     return parseChatJsonResponse(response);
   } catch(e) {
     console.error("Failed to parse LLM JSON output:", e);
+    console.error("[BE][synthesizeADR] parse failed", {issueKey, error: e?.message || e});
     throw new Error("AI synthesis returned invalid JSON format. Please retry.");
   }
 
@@ -765,8 +788,20 @@ resolver.define('getConfluenceSpaces', async (req) => {
   return await fetchConfluenceSpaces();
 });
 
-resolver.define('publishADR', async (req) => {
-  const {spaceKey, title, ticketData, issueId} = req.payload || {};
+resolver.define('analyzeADR', async (req) => {
+  const payload = req.payload || {};
+  const issueKey = String(payload.issueId || payload.ticketData?.issueKey || "").trim().toUpperCase();
+  const jobKey = `adr-analyze-${issueKey}`;
+  console.log("[BE][analyzeADR] enqueueing job", {jobKey, issueKey, spaceKey: payload?.spaceKey, title: payload?.title});
+
+  await kvs.set(jobKey, { status: 'PROCESSING', updatedAt: Date.now() });
+  await adrQueue.push({ body: {jobType: 'ANALYZE', spaceKey: payload.spaceKey, title: payload.title, issueId: issueKey}});
+  console.log("[BE][analyzeADR] enqueued", {jobKey, status: "PROCESSING"});
+  return {status: 'PROCESSING', jobKey};
+});
+
+async function runAnalyzeAdrPipeline(payload) {
+  const {spaceKey, title, ticketData, issueId} = payload || {};
   if(!spaceKey || !title) {
     throw new Error("Missing required spaceKey or title");
   }
@@ -801,6 +836,111 @@ resolver.define('publishADR', async (req) => {
     comments: normalizedComments,
   });
 
+  const incomingDecision = buildFinalDecisionSignature({
+    adr: adrData,
+    issueKey: normalizedIssueKey,
+    title: adrData?.title || title,
+    spaceKey,
+  });
+
+  const projectKey = sourceTicket?.projectKey || sourceTicket?.project?.key || sourceTicket?.fields?.project?.key || (normalizedIssueKey.includes("-") ? normalizedIssueKey.split("-")[0] : "");
+  const existingDecisions = await getProjectDecisions(projectKey);
+  const relevantCandidates = filterRelevantDecisionCandidates(existingDecisions, incomingDecision);
+  console.log("[BE][analyzeADR] conflict candidates", {existingCount: existingDecisions.length, relevantCount: relevantCandidates.length});
+
+  const conflictResult = await detectDecisionConflicts(incomingDecision, relevantCandidates);
+  console.log("[BE][analyzeADR] completed", {issueKey: normalizedIssueKey, hasConflict: conflictResult?.hasConflict});
+  return {
+    adrData,
+    conflictResult,
+  };
+};
+
+resolver.define('getAdrJobStatus', async (req) => {
+  const payload = req.payload || {};
+  const issueKey = String(payload.issueKey || payload.issueId || "").trim().toUpperCase();
+  const prefix = payload.jobType === 'ANALYZE' ? 'adr-analyze' : 'adr-job';
+  const jobKey = `${prefix}-${issueKey}`;
+
+  const job = await kvs.get(jobKey);
+  console.log("[BE][getAdrJobStatus]", {jobKey, status: job?.status || 'IDLE'});
+  return job || { status: 'IDLE' };
+});
+
+resolver.define('publishADR', async (req) => {
+  const payload = req.payload || {};
+  const issueKey = payload.issueKey || "";
+  const jobKey = `adr-job-${issueKey}`;
+  console.log("[BE][publishADR] enqueueing job", {jobKey, issueKey, spaceKey: payload?.spaceKey, title: payload?.title, hasPreSynthesizedAdr: Boolean(payload?.adrData)});
+
+  await kvs.set(jobKey, { status: 'PROCESSING', updatedAt: Date.now() });
+  await adrQueue.push({ body: {jobType : 'PUBLISH', spaceKey: payload.spaceKey, title: payload.title, issueId: issueKey, adrData: payload.adrData} });
+  console.log("[BE][publishADR] enqueued", {jobKey, status: "PROCESSING"});
+  return {status: 'PROCESSING'};
+});
+
+export async function adrConsumerHandler(event, context) {
+  const payload = event.body || {};
+  const isAnalyze = payload.jobType === 'ANALYZE';
+  const issueKey = String(payload.issueKey || payload.issueId || payload.ticketData?.issueKey || "").trim().toUpperCase();
+  const jobKey = isAnalyze ? `adr-analyze-${issueKey}` : `adr-job-${issueKey}`;
+
+  console.log("[CONSUMER][adrConsumerHandler] starts", {jobKey, jobType: payload.jobType || 'PUBLISH'});
+
+  try {
+    if(isAnalyze) {
+      const result = await runAnalyzeAdrPipeline(payload);
+      await kvs.set(jobKey, { status: 'COMPLETED', success: true, ...result });
+      console.log("[CONSUMER][adrConsumerHandler] ANALYZE COMPLETED", {jobKey});
+    } else {
+      const result = await runPublishAdrPipeline(payload);
+      await kvs.set(jobKey, { status: 'COMPLETED', success: true, ...result });
+      console.log("[CONSUMER][adrConsumerHandler] PUBLISH COMPLETED", {jobKey, pageId: result?.pageId});
+    }
+  } catch (e) {
+    await kvs.set(jobKey, { status: 'FAILED', error: e.message });
+    console.error("[CONSUMER][adrConsumerHandler] FAILED", {jobKey, error: e?.message || e});
+  }
+};
+
+
+async function runPublishAdrPipeline(payload) {
+  const {spaceKey, title, ticketData, issueId, adrData: preSynthesizedAdr} = payload || {};
+  console.log("[CONSUMER][runPublishAdrPipeline] Confluence page starts", {spaceKey, title, issueId, hasTicketData: Boolean(ticketData), hasPreSynthesizedAdr: Boolean(preSynthesizedAdr)});
+  if(!spaceKey || !title) {
+    throw new Error("Missing required spaceKey or title");
+  }
+  const sourceTicket = ticketData || (issueId ? await fetchJiraIssueDetails(issueId) : null);
+  if(!sourceTicket) {
+    throw new Error("Missing ticketData or issueId");
+  }
+
+  const normalizedIssueKey = sourceTicket.issueKey || issueId || "";
+  const normalizedSummary = toPlainText(sourceTicket.summary) || "No summary provided";
+  const normalizedStatus = toPlainText(sourceTicket.status) || "Unknown";
+  const normalizedAssignee = toPlainText(sourceTicket.assignee) || "Unassigned";
+  const normalizedDescription = toPlainText(sourceTicket.description) || "No description provided for this ticket";
+  const rawComments = Array.isArray(sourceTicket.comments) ? sourceTicket.comments : [];
+  const normalizedComments = rawComments.map((c, idx) => {
+    if(typeof c === "string") {
+      return {auther: `Commenter ${idx + 1}`, created: "", body: toPlainText(c)};
+    }
+    return {
+      auther: toPlainText(c?.auther) || `Commenter ${idx + 1}`,
+      created: toPlainText(c?.created) || "",
+      body: toPlainText(c?.body !== undefined ? c.body : (c?.bodyText ?? c)),
+    }
+  });
+
+  const adrData = preSynthesizedAdr || (await synthesizeADR({
+    issueKey: normalizedIssueKey,
+    summary: normalizedSummary,
+    status: normalizedStatus,
+    assignee: normalizedAssignee,
+    description: normalizedDescription,
+    comments: normalizedComments,
+  }));
+
   const finalStorageXhtml = buildADRStorageXHTML(adrData, {
     issueKey: normalizedIssueKey,
     summary: normalizedSummary,
@@ -809,6 +949,9 @@ resolver.define('publishADR', async (req) => {
   });
 
   const publishResult = await createConfluenceADR(spaceKey, title, finalStorageXhtml)
+
+  console.log("[CONSUMER][runPublishAdrPipeline] Confluence page saved", {pageId: publishResult?.pageId, actionLabel: publishResult?.actionLabel});
+
 
   const pageUrl = publishResult?.webUrl || publishResult?.url || "";
   const pageTitle = publishResult?.title || title;
@@ -824,10 +967,7 @@ resolver.define('publishADR', async (req) => {
   });
 
   const projectKey = sourceTicket?.projectKey || sourceTicket?.project?.key || sourceTicket?.fields?.project?.key || (normalizedIssueKey.includes("-") ? normalizedIssueKey.split("-")[0] : "");
-  const existingDecisions = await getProjectDecisions(projectKey);
 
-  const relevantCandidates = filterRelevantDecisionCandidates(existingDecisions, incomingDecision);
-  const conflictResult = await detectDecisionConflicts(incomingDecision, relevantCandidates);
   await upsertProjectDecision(projectKey, incomingDecision);
 
   let jiraCommentPosted = false;
@@ -840,12 +980,14 @@ resolver.define('publishADR', async (req) => {
       console.error("Failed to post ADR link comment to Jira: ", e);
     }
   }
+  
+  console.log("[CONSUMER][runPublishAdrPipeline] done", {pageId: publishResult?.pageId, jiraCommentPosted});
+
   return {
     ...publishResult,
     jiraCommentPosted,
-    conflictResult
   };
-});
+};
 
 resolver.define("supersedeDecision", async ({payload = {}}) => {
   const projectKey = String(payload.projectKey || "").trim().toUpperCase();

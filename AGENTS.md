@@ -19,7 +19,7 @@ You must install packages using the project's package manager after creating the
 
 # Security
 
-You should prefer using .asUser() to make requests to product REST APIs when making a request from a resolver as it implements its own authorization check.
+You should prefer using .asApp() to make requests to product REST APIs when making a request from a resolver as it implements its own authorization check.
 If you use asApp() in the context of a user, you must perform any appropriate authorization checks using the relevant product permission REST APIs.
 Minimise the amount of scopes that you use, and only add additional scopes when strictly required for needed APIs.
 

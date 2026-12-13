@@ -27,6 +27,9 @@ function App() {
   const [supersededIds, setSupersededIds] = useState([]);
   const [supersedeError, setSupersedeError] = useState("");
 
+  const [pendingDraft, setPendingDraft] = useState(null);
+
+
   useEffect(() => {
     let isMounted = true;
     async function init() {
@@ -79,6 +82,10 @@ function App() {
     setPublishError("");
     setPublishResult(null);
     setPublishing(true);
+    setPendingDraft(null);
+    setShowConflict(false);
+    setSupersededIds([]);
+    setSupersedeError("");
     try {
       const summary = extractText(ticketData.summary) || "Untitled Decision";
       const description = extractText(ticketData.description) || "No description provided.";
@@ -100,28 +107,87 @@ function App() {
         sourceUrl: ticketData.sourceUrl || ticketData.url || "",
       };
 
-      const res = await invoke("publishADR", {
+      const enqueueRes = await invoke("analyzeADR", {
+        issueKey,
         spaceKey: selectedSpaceKey,
         title,
         ticketData: normalizedTicketData,
         issueId: issueKey,
       });
 
-      if(res?.success) {
-        setPublishResult(res);
-        setSupersededIds([]);
-        setSupersedeError("");
-        const hasConflicts = Boolean(res?.conflictResult?.conflicts?.length > 0);
-        setShowConflict(hasConflicts);
-      }else {
-        setPublishError(typeof res?.error === "string" ? res.error : extractText(res?.error) || "Failed to publish ADR to Confluence.");
+
+      if(enqueueRes?.success === false) {
+        setPublishError(
+          typeof enqueueRes.error === "string" ? enqueueRes.error : extractText(enqueueRes.error) || "Failed to analyze ADR."
+        );
+        return;
       }
+      const analysis = enqueueRes?.status === 'PROCESSING' ? await pollAdrStatus(issueKey, "ANALYZE") : enqueueRes;
+      if(analysis?.success === false) {
+        setPublishError(typeof analysis.error === 'string' ? analysis.error : extractText(analysis.error) || "Failed to analyze ADR.");
+        return;
+      }
+      const detectedConflicts = analysis?.conflictResult?.conflicts || [];
+      if(detectedConflicts.length > 0) {
+        setPendingDraft({
+          normalizedTicketData,
+          title,
+          adrData: analysis.adrData,
+          conflicts: detectedConflicts,
+        });
+        setShowConflict(true);
+        return;
+      }
+      await runPublish(normalizedTicketData, title, analysis?.adrData || null);
     } catch (e) {
       setPublishError(typeof e === "string" ? e : e?.message || "Failed to publish ADR to Confluence.");
     }finally {
       setPublishing(false);
     }
   }
+
+  const pollAdrStatus = async (targetIssueKey, jobType = 'PUBLISH') => {
+    const maxAttempts = 60;
+    for (let i = 0; i < maxAttempts; i++) {
+      await new Promise((res) => setTimeout(res, 2500));
+      const latest = await invoke("getAdrJobStatus", { issueKey: targetIssueKey, jobType});
+      if(latest?.status === 'COMPLETED') {
+        return latest;
+      }
+      if(latest?.status === 'FAILED') {
+        return { success: false, error: latest?.error || (jobType === 'ANALYZE' ? "Failed to analyze ADR." : "Failed to publish ADR to Confluence.")};
+      }
+    }
+    return { success: false, error: jobType === 'ANALYZE' ? "ADR analysis is still running-check back in a moment." : "ADR generation is still running-check Confluence in a moment."};
+  }
+
+  const runPublish = async (normalizedTicketData, title, adrData = null) => {
+    let res = await invoke("publishADR", {
+      issueKey,
+      spaceKey: selectedSpaceKey,
+      title,
+      ticketData: normalizedTicketData,
+      issueId: issueKey,
+      adrData,
+    });
+
+    if (res?.status === "PROCESSING") {
+      res = await pollAdrStatus(issueKey, "PUBLISH");
+    }
+
+    if (res?.success) {
+      setPublishResult(res);
+      setPendingDraft(null);
+      setShowConflict(false);
+    } else {
+      setPublishError(
+        typeof res?.error === "string"
+          ? res.error
+          : extractText(res?.error) || "Failed to publish ADR to Confluence."
+      );
+    }
+  };
+
 
   const handleSupersede = async (conflict) => {
     const projectKey =
@@ -151,8 +217,6 @@ function App() {
     }
   }
   
-  const conflicts = publishResult?.conflictResult?.conflicts || [];
-
   return (
     <div>
       <div>
@@ -215,7 +279,7 @@ function App() {
 
       {spaces.length > 0 && (
         <div>
-          <label for="confluence-space-select">Target Confluence Space</label>
+          <label htmlFor="confluence-space-select">Target Confluence Space</label>
           <select
             id="confluence-space-select"
             value={selectedSpaceKey}
@@ -261,31 +325,72 @@ function App() {
             </div>
           )}
 
-          {showConflict && conflicts.length > 0 && (
+          {showConflict && pendingDraft && pendingDraft.conflicts.length > 0 && (
             <div>
               <div>
-                <h4>Potential Decision Conflict ({conflicts.length})</h4>
-                <button onClick={() => setShowConflict(false)}>Close</button>
+                <h4>Potential Decision Conflict ({pendingDraft.conflicts.length})</h4>
+                <p>
+                  Publishing <strong>{pendingDraft.title}</strong> may conflict with existing decisions.
+                </p>
               </div>
 
               {supersedeError && <p>{supersedeError}</p>}
-
-              {conflicts.map((conflict, idx) => {
-                const isSuperseded = supersededIds.includes(conflict.id);
-                const isSuperseding = supersedingId === conflict.id;
+              {pendingDraft.conflicts.map((conflict, idx) => {
+                const conflictId = conflict.id || conflict.existingDecisionId;
+                const isSuperseded = supersededIds.includes(conflictId);
+                const isSuperseding = supersedingId === conflictId;
 
                 return (
-                  <div>
+                  <div key={conflictId || idx}>
                     <p>
-                      <strong>{conflict.title || conflict.issueKey || "Past Decision"}</strong>
+                      <strong>
+                        {conflict.title || conflict.existingIssueKey || conflict.issueKey || "Past Decision"}
+                      </strong>
                     </p>
                     {conflict.reason && <p>{conflict.reason}</p>}
-                    <button type="button" disabled={isSuperseded || isSuperseding} onClick={() => handleSupersede(conflict)}>
-                      {isSuperseded ? "Superseded check button" : isSuperseding ? "Superseding..." : "Supersede"}
+                    <button
+                      type="button"
+                      disabled={isSuperseded || isSuperseding}
+                      onClick={() => handleSupersede({ ...conflict, id: conflictId })}
+                    >
+                      {isSuperseded ? "Superseded ✓" : isSuperseding ? "Superseding..." : "Supersede"}
                     </button>
                   </div>
                 );
               })}
+
+              <div>
+                <button
+                  type="button"
+                  disabled={publishing}
+                  onClick={async () => {
+                    setPublishing(true);
+                    setPublishError("");
+                    try {
+                      await runPublish(pendingDraft.normalizedTicketData, pendingDraft.title, pendingDraft.adrData);
+                    } catch (e) {
+                      setPublishError(
+                        typeof e === "string" ? e : e?.message || "Failed to publish ADR."
+                      );
+                    } finally {
+                      setPublishing(false);
+                    }
+                  }}
+                >
+                  {publishing ? "Publishing..." : "Publish Anyway"}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={publishing}
+                  onClick={() => {
+                    setPendingDraft(null);
+                    setShowConflict(false);
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
             </div>
           )}
         </div>

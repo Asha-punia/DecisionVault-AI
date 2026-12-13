@@ -10,6 +10,10 @@ modules:
         function: resolver
       title: DecisionVault AI
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  consumer:
+    - key: adr-publish-consumer
+      queue: adr-publish-queue
+      function: adr-consumer-fn
   rovo:agent:
     - key: decisionvault-agent
       name: decisionVault architect
@@ -78,6 +82,9 @@ modules:
       handler: index.getConfluenceSpaces
     - key: publish-adr-fn
       handler: index.publishADR
+    - key: adr-consumer-fn
+      handler: index.adrConsumerHandler
+      timeoutSeconds: 300
 resources:
   - key: main
     path: static/hello-world/build
