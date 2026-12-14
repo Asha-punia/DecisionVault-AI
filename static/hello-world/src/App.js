@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { view, invoke, router } from "@forge/bridge";
+import "./App.css";
 
 function extractText(node) {
  if(!node) return "";
@@ -218,55 +219,62 @@ function App() {
   }
   
   return (
-    <div>
-      <div>
-        <h3>DecisionVault AI</h3>
-
-        <p>
-          Active Ticket: <strong>{issueKey || "Detecting..."} </strong>
+    <div className="dv-app">
+      <header className="dv-header">
+        <h3 className="dv-title">DecisionVault AI</h3>
+        <p className="dv-ticket-meta">
+          Active Ticket: <strong className="dv-ticket-badge">{issueKey || "Detecting..."} </strong>
         </p>
+      </header>
 
-        <button onClick={handleLoad} disabled={loading || !issueKey}>
+      <div className="dv-toolbar">
+        <button className="dv-btn dv-btn-secondary" onClick={handleLoad} disabled={loading || !issueKey}>
           {loading ? "Loading..." : "Load Ticket & Spaces"}
         </button>
 
-        {error && <p>{error}</p>}
+        {error && <p className="dv-banner dv-banner-error">{error}</p>}
 
         {ticketData && (
-          <div>
-            <h4>Summary</h4>
-            <p>{ticketData.summary || "No summary available"}</p>
+          <div className="dv-card dv-ticket-context">
+            <div className="dv-context-block">
+              <h4 className="dv-section-label">Summary</h4>
+              <p className="dv-summary-text">{ticketData.summary || "No summary available"}</p>
+            </div>
 
-            <h4>Description</h4>
-            <p>{extractText(ticketData.description) || "No description provided."}</p>
+            <div className="dv-context-block">
+              <h4 className="dv-section-label">Description</h4>
+              <p className="dv-description-text">{extractText(ticketData.description) || "No description provided."}</p>
+            </div>
 
-            <h4>Comments ({Array.isArray(ticketData.comments) ? ticketData.comments.length : 0})</h4>
+            <div className="dv-context-block">
+              <h4 className="dv-section-label">Comments ({Array.isArray(ticketData.comments) ? ticketData.comments.length : 0})</h4>
 
-            {Array.isArray(ticketData.comments) && ticketData.comments.length > 0 ? (
-              <div>
-                {ticketData.comments.map((comment, idx) => (
-                  <div key={comment.id || idx}>
-                    <strong>
-                      {comment.author?.displayName || comment.author || `comment ${idx + 1}`}:
-                    </strong>
-                    <p>
-                      {extractText(comment.body || comment.text || comment)}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p>No comments on this ticket yet.</p>
-            )}
+              {Array.isArray(ticketData.comments) && ticketData.comments.length > 0 ? (
+                <div className="dv-comments-list">
+                  {ticketData.comments.map((comment, idx) => (
+                    <div key={comment.id || idx} className="dv-comment-item">
+                      <strong className="dv-comment-auther">
+                        {comment.author?.displayName || comment.author || `comment ${idx + 1}`}:
+                      </strong>
+                      <p className="dv-comment-body">
+                        {extractText(comment.body || comment.text || comment)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="dv-empty-text">No comments on this ticket yet.</p>
+              )}
+            </div>
 
             {spaces.length > 0 && (
-              <div>
-                <h4>
+              <div className="dv-card dv-spaces-card">
+                <h4 className="dv-section-label">
                   Confluence Spaces ({spaces.length})
                 </h4>
-                <ul>
+                <ul className="dv-spaces-list">
                   {spaces.map((space) => (
-                    <li key={space.id}>
+                    <li key={space.id} className="dv-space-chip">
                       {space.name} ({space.key})
                     </li>
                   ))}
@@ -278,123 +286,128 @@ function App() {
       </div>
 
       {spaces.length > 0 && (
-        <div>
-          <label htmlFor="confluence-space-select">Target Confluence Space</label>
-          <select
-            id="confluence-space-select"
-            value={selectedSpaceKey}
-            onChange={(e) => {
-              setSelectedSpaceKey(e.target.value);
-              setPublishResult(null);
-              setPublishError("");
-            }}
-          >
-            <option value="">-- Select a Confluence Space --</option>
-              {spaces.map((space) => (
-                <option key={space.id || space.key} value={space.key}>
-                  {space.name} ({space.key})
-                </option>
-              ))}
-          </select>
+        <div className="dv-card dv-publish-card">
+          <div className="dv-field-group">
+            <label htmlFor="confluence-space-select" className="dv-field-label">Target Confluence Space</label>
+            <select
+              id="confluence-space-select"
+              value={selectedSpaceKey}
+              className="dv-select"
+              onChange={(e) => {
+                setSelectedSpaceKey(e.target.value);
+                setPublishResult(null);
+                setPublishError("");
+              }}
+            >
+              <option value="">-- Select a Confluence Space --</option>
+                {spaces.map((space) => (
+                  <option key={space.id || space.key} value={space.key}>
+                    {space.name} ({space.key})
+                  </option>
+                ))}
+            </select>
+          </div>
           <button
             type="button"
             disabled={!selectedSpaceKey || !ticketData || publishing}
             onClick={handlePublish}
+            className="dv-btn dv-btn-primary dv-btn-full"
           >
             {publishing ? "Publishing ADR..." : "Generate & Publish ADR"}
           </button>
-          {publishError && (
-            <div>
-              <p>{publishError}</p>
-            </div>
-          )}
-          {publishResult && (
-            <div>
-              <p>ADR Published: {publishResult.title}</p>
-              {publishResult.webUrl && (
-                <a
-                  href={publishResult.webUrl} 
-                  onClick={(e) => {
-                    e.preventDefault();
-                    router.open(publishResult.webUrl)
-                  }}
-                >
-                  Open in Confluence
-                </a>
-              )}
-            </div>
-          )}
-
-          {showConflict && pendingDraft && pendingDraft.conflicts.length > 0 && (
-            <div>
-              <div>
-                <h4>Potential Decision Conflict ({pendingDraft.conflicts.length})</h4>
-                <p>
-                  Publishing <strong>{pendingDraft.title}</strong> may conflict with existing decisions.
-                </p>
-              </div>
-
-              {supersedeError && <p>{supersedeError}</p>}
-              {pendingDraft.conflicts.map((conflict, idx) => {
-                const conflictId = conflict.id || conflict.existingDecisionId;
-                const isSuperseded = supersededIds.includes(conflictId);
-                const isSuperseding = supersedingId === conflictId;
-
-                return (
-                  <div key={conflictId || idx}>
-                    <p>
-                      <strong>
-                        {conflict.title || conflict.existingIssueKey || conflict.issueKey || "Past Decision"}
-                      </strong>
-                    </p>
-                    {conflict.reason && <p>{conflict.reason}</p>}
-                    <button
-                      type="button"
-                      disabled={isSuperseded || isSuperseding}
-                      onClick={() => handleSupersede({ ...conflict, id: conflictId })}
-                    >
-                      {isSuperseded ? "Superseded ✓" : isSuperseding ? "Superseding..." : "Supersede"}
-                    </button>
-                  </div>
-                );
-              })}
-
-              <div>
-                <button
-                  type="button"
-                  disabled={publishing}
-                  onClick={async () => {
-                    setPublishing(true);
-                    setPublishError("");
-                    try {
-                      await runPublish(pendingDraft.normalizedTicketData, pendingDraft.title, pendingDraft.adrData);
-                    } catch (e) {
-                      setPublishError(
-                        typeof e === "string" ? e : e?.message || "Failed to publish ADR."
-                      );
-                    } finally {
-                      setPublishing(false);
-                    }
-                  }}
-                >
-                  {publishing ? "Publishing..." : "Publish Anyway"}
-                </button>
-
-                <button
-                  type="button"
-                  disabled={publishing}
-                  onClick={() => {
-                    setPendingDraft(null);
-                    setShowConflict(false);
-                  }}
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       )}
+        {publishError && (
+          <div>
+            <p className="dv-banner dv-banner-error">{publishError}</p>
+          </div>
+        )}
+        {publishResult && (
+          <div>
+            <p>ADR Published: {publishResult.title}</p>
+            {publishResult.webUrl && (
+              <a
+                href={publishResult.webUrl} 
+                onClick={(e) => {
+                  e.preventDefault();
+                  router.open(publishResult.webUrl)
+                }}
+              >
+                Open in Confluence
+              </a>
+            )}
+          </div>
+        )}
+
+        {showConflict && pendingDraft && pendingDraft.conflicts.length > 0 && (
+          <div className="dv-card dv-conflict-card">
+            <div className="dv-conflict-header">
+              <h4 className="dv-conflict-title">Potential Decision Conflict ({pendingDraft.conflicts.length})</h4>
+              <p className="dv-conflict-subtitle">
+                Publishing <strong className="dv-conflict-draft-title">{pendingDraft.title}</strong> may conflict with existing decisions.
+              </p>
+            </div>
+
+            {supersedeError && <p className="dv-banner dv-banner-error">{supersedeError}</p>}
+
+            {pendingDraft.conflicts.map((conflict, idx) => {
+              const conflictId = conflict.id || conflict.existingDecisionId;
+              const isSuperseded = supersededIds.includes(conflictId);
+              const isSuperseding = supersedingId === conflictId;
+
+              return (
+                <div key={conflictId || idx} className="div-conflict-item">
+                  <strong className="div-conflict-item-title">
+                    {conflict.title || conflict.existingIssueKey || conflict.issueKey || "Past Decision"}
+                  </strong>
+                  {conflict.reason && <p className="dv-conflict-reason">{conflict.reason}</p>}
+                  <button
+                    type="button"
+                    disabled={isSuperseded || isSuperseding}
+                    className="dv-btn dv-btn-secondary"
+                    onClick={() => handleSupersede({ ...conflict, id: conflictId })}
+                  >
+                    {isSuperseded ? "Superseded ✓" : isSuperseding ? "Superseding..." : "Supersede"}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <div className="dv-conflict-footer">
+          <button
+            type="button"
+            disabled={publishing}
+            className="dv-btn dv-btn-warning"
+            onClick={async () => {
+              setPublishing(true);
+              setPublishError("");
+              try {
+                await runPublish(pendingDraft.normalizedTicketData, pendingDraft.title, pendingDraft.adrData);
+              } catch (e) {
+                setPublishError(
+                  typeof e === "string" ? e : e?.message || "Failed to publish ADR."
+                );
+              } finally {
+                setPublishing(false);
+              }
+            }}
+          >
+            {publishing ? "Publishing..." : "Publish Anyway"}
+          </button>
+
+          <button
+            type="button"
+            disabled={publishing}
+            className="dv-btn dv-btn-secondary"
+            onClick={() => {
+              setPendingDraft(null);
+              setShowConflict(false);
+            }}
+          >
+            Cancel
+          </button>
+        </div>
     </div>
   );
 }
