@@ -56,3 +56,105 @@ body {
     padding: 2px 6px;
     border-radius: 3px;
 }
+
+.dv-toolbar {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.dv-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.2;
+    padding: 6px 12px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.dv-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.dv-btn-secondary {
+    background-color: #F4F5F7;
+    color: #42526E;
+    border-color: #DFE1E6;
+}
+
+.dv-btn-secondary:hover:not(:disabled){
+    background-color: #EBECF0;
+}
+
+.dv-btn-primary {
+    background-color: #0052CC;
+    color: #FFFFFF;
+    border-color: #0052CC;
+}
+
+.dv-btn-primary:hover:not(:disabled){
+    background-color: #0065FF;
+    border-color: #0065FF;
+}
+
+.dv-btn-full {
+    width: 100%;
+}
+
+.dv-banner-error {
+    margin-top: 10px;
+    padding: 8px 12px;
+    border-radius: 3px;
+    background-color: #FFEBE6;
+    border: 1px solid #FFBDAD;
+    color: #BF2600;
+    font-size: 13px;
+    line-height: 1.4;
+}
+
+.dv-card {
+    margin-top: 12px;
+    padding: 12px 14px;
+    border-radius: 3px;
+    background-color: #FFFFFF;
+    border: 1px solid #DFE1E6;
+}
+
+.dv-ticket-context {
+    max-height: 240px;
+    overflow-y: auto;
+}
+
+.dv-publish-card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.dv-field-label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #42526E;
+}
+
+.dv-select {
+    width: 100%;
+    padding: 6px 8px;
+    border-radius: 3px;
+    border: 1px solid #DFE1E6;
+    background-color: #FFFFFF;
+    color: #172B4D;
+    font-size: 13px;
+}
