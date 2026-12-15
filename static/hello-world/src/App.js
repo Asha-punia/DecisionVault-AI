@@ -372,42 +372,40 @@ function App() {
                 </div>
               );
             })}
-          </div>
-        )}
-        <div className="dv-conflict-footer">
-          <button
-            type="button"
-            disabled={publishing}
-            className="dv-btn dv-btn-warning"
-            onClick={async () => {
-              setPublishing(true);
-              setPublishError("");
-              try {
-                await runPublish(pendingDraft.normalizedTicketData, pendingDraft.title, pendingDraft.adrData);
-              } catch (e) {
-                setPublishError(
-                  typeof e === "string" ? e : e?.message || "Failed to publish ADR."
-                );
-              } finally {
-                setPublishing(false);
-              }
-            }}
-          >
-            {publishing ? "Publishing..." : "Publish Anyway"}
-          </button>
+            <button
+              type="button"
+              disabled={publishing}
+              className="dv-btn dv-btn-warning"
+              onClick={async () => {
+                setPublishing(true);
+                setPublishError("");
+                try {
+                  await runPublish(pendingDraft.normalizedTicketData, pendingDraft.title, pendingDraft.adrData);
+                } catch (e) {
+                  setPublishError(
+                    typeof e === "string" ? e : e?.message || "Failed to publish ADR."
+                  );
+                } finally {
+                  setPublishing(false);
+                }
+              }}
+            >
+              {publishing ? "Publishing..." : "Publish Anyway"}
+            </button>
 
-          <button
-            type="button"
-            disabled={publishing}
-            className="dv-btn dv-btn-secondary"
-            onClick={() => {
-              setPendingDraft(null);
-              setShowConflict(false);
-            }}
-          >
-            Cancel
-          </button>
+            <button
+              type="button"
+              disabled={publishing}
+              className="dv-btn dv-btn-secondary"
+              onClick={() => {
+                setPendingDraft(null);
+                setShowConflict(false);
+              }}
+            >
+              Cancel
+            </button>
         </div>
+      )}
     </div>
   );
 }
