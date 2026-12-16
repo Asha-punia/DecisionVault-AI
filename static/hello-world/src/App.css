@@ -17,6 +17,11 @@ body {
     gap: 12px;
     padding: 0 12px 16px 12px;
     min-height: 100vh;
+    box-sizing: border-box;
+    background-color: #FAFBFC;
+    border: 1px solid #DFE1E6;
+    border-radius: 4px;
+    box-shadow: 0 1px 3px rgba(9, 30, 66, 0.2);
 }
 
 .dv-header {
@@ -340,10 +345,40 @@ body {
 .dv-btn-warning {
     background-color: #FFAB00;
     color: #172B4D;
-    border-color: #FFAB00;
+    border: 1px solid #E29B00;
+    font-weight: 600;
+    border-radius: 3px;
+    padding: 7px 14px;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
 }
 
 .dv-btn-warning:hover:not(:disabled) {
-    background-color: #FF991F;
-    border-color: #FF991F;
+    background-color: #FFC400;
+    border-color: #FFC400;
+}
+
+.dv-footer {
+    margin-top: auto;
+    padding: 10px 14px;
+    border-top: 2px solid #DFE1E6;
+    background-color: #FAFBFC;
+    border-radius: 0 0 3px 3px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+
+.dv-footer-brand {
+    font-size: 12px;
+    font-weight: 700;
+    color: #172B4D;
+}
+
+.dv-footer-note {
+    font-size: 11px;
+    font-weight: 500;
+    color: #5E6C84;
 }

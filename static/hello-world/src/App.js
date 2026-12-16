@@ -407,6 +407,11 @@ function App() {
             </button>
         </div>
       )}
+
+      <footer className="dv-footer">
+        <span className="dv-footer-brand">DecisionVault AI</span>
+        <span className="dv-footer-note">Jira &rarr; Confluence ADR Governance</span>
+      </footer>
     </div>
   );
 }
