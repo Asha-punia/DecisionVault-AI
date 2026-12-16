@@ -323,11 +323,12 @@ function App() {
           </div>
         )}
         {publishResult && (
-          <div>
-            <p>ADR Published: {publishResult.title}</p>
+          <div className="dv-card dv-result-card">
+            <p className="dv-result-title">ADR Published: {publishResult.title}</p>
             {publishResult.webUrl && (
               <a
-                href={publishResult.webUrl} 
+                href={publishResult.webUrl}
+                className="dv-btn dv-btn-secondary dv-result-link"
                 onClick={(e) => {
                   e.preventDefault();
                   router.open(publishResult.webUrl)
