@@ -319,7 +319,7 @@ function App() {
       )}
         {publishError && (
           <div>
-            <p className="dv-banner dv-banner-error">{publishError}</p>
+            <p className="dv-banner dv-banner-error dv-publish-error-banner">{publishError}</p>
           </div>
         )}
         {publishResult && (
@@ -365,7 +365,7 @@ function App() {
                   <button
                     type="button"
                     disabled={isSuperseded || isSuperseding}
-                    className="dv-btn dv-btn-secondary"
+                    className={`dv-btn dv-btn-secondary${isSuperseded ? " dv-btn-superseded" : ""}`}
                     onClick={() => handleSupersede({ ...conflict, id: conflictId })}
                   >
                     {isSuperseded ? "Superseded ✓" : isSuperseding ? "Superseding..." : "Supersede"}

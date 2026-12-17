@@ -15,8 +15,8 @@ body {
     display: flex;
     flex-direction: column;
     gap: 12px;
-    padding: 0 12px 16px 12px;
-    min-height: 100vh;
+    padding: 0;
+    min-height: auto;
     box-sizing: border-box;
     background-color: #FAFBFC;
     border: 1px solid #DFE1E6;
@@ -33,9 +33,9 @@ body {
     align-items: center;
     justify-content: space-between;
     gap: 8px;   
-    margin: 0 -12px;
+    margin: 0;
     background-color: #FFFFFF;
-    box-shadow: 0 2px 4px rgba(9, 30, 66, 0.08);
+    box-shadow: 0 2px 4px rgba(9, 30, 66, 0.15);
     padding: 12px 12px 10px 12px;
 }
 
@@ -101,6 +101,15 @@ body {
     background-color: #EBECF0;
 }
 
+.dv-conflict-item .dv-btn-secondary.dv-btn-superseded,
+.dv-conflict-item .dv-btn-secondary.dv-btn-superseded:disabled {
+    background-color: #E3FCEF;
+    border-color: #ABF5D1;
+    color: #006644;
+    cursor: default;
+    opacity: 1;
+}
+
 .dv-btn-primary {
     background-color: #0052CC;
     color: #FFFFFF;
@@ -117,7 +126,7 @@ body {
 }
 
 .dv-banner-error {
-    margin-top: 10px;
+    margin: 10px 0 0 0;
     padding: 8px 12px;
     border-radius: 3px;
     background-color: #FFEBE6;
@@ -128,11 +137,24 @@ body {
 }
 
 .dv-card {
-    margin-top: 12px;
+    margin: 12px 0 0 0;
     padding: 12px 14px;
     border-radius: 3px;
     background-color: #FFFFFF;
     border: 1px solid #DFE1E6;
+}
+
+.dv-toolbar {
+    margin: 0;
+    padding: 12px;
+}
+
+.dv-publish-card,
+.dv-publish-error-banner,
+.dv-result-card,
+.dv-conflict-card {
+    margin: 0 12px;
+    padding: 12px;
 }
 
 .dv-ticket-context {
@@ -318,7 +340,7 @@ body {
     color: #172B4D;
 }
 
-.div-conflict-item {
+.dv-conflict-item {
     padding: 10px;
     border: 1px solid #FFE380;
     border-radius: 3px;
@@ -329,14 +351,14 @@ body {
     gap: 6px;
 }
 
-.div-conflict-item-title {
+.dv-conflict-item-title {
     font-size: 13px;
     font-weight: 600;
     color: #172B4D;
 }
 
 .dv-conflict-reason {
-    margin: 0;
+    margin: 0 0 8px 0;
     font-size: 12px;
     color: #42526E;
     line-height: 1.45;
@@ -348,9 +370,10 @@ body {
     border: 1px solid #E29B00;
     font-weight: 600;
     border-radius: 3px;
-    padding: 7px 14px;
+    padding: 6px 12px;
     cursor: pointer;
     transition: background-color 0.15s ease;
+    line-height: 1.2;
 }
 
 .dv-btn-warning:hover:not(:disabled) {
@@ -358,14 +381,19 @@ body {
     border-color: #FFC400;
 }
 
+.dv-btn-warning:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
 .dv-footer {
     margin-top: auto;
     padding: 10px 14px;
-    border-top: 2px solid #DFE1E6;
-    background-color: #FAFBFC;
-    border-radius: 0 0 3px 3px;
+    border-top: 1px solid #DFE1E6;
+    background-color: #F4F5F7;
+    border-radius: 0 0 4px 4px;
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
     justify-content: space-between;
     align-items: center;
     gap: 8px;
