@@ -462,12 +462,9 @@ async function createConfluenceADR(spaceKey, title, adrContent) {
     const available = spaces.map(s => `${s.key} (${s.name})`).join(', ');
     throw new Error(`Confluence space "${spaceKey}" not found. Available spaces: ${available}`);
   }
-  const lookupParams = new URLSearchParams({
-    "space-id": String(targetSpace.id),
-    title: title,
-  });
+  const cleanTitle = title.trim();
   const lookupRes = await api.asApp().requestConfluence(
-    route`/wiki/api/v2/pages?${lookupParams}`,
+    route`/wiki/api/v2/pages?space-id=${String(targetSpace.id)}&title=${cleanTitle}&status=current`,
     {
       method: 'GET',
       headers: {
@@ -475,14 +472,16 @@ async function createConfluenceADR(spaceKey, title, adrContent) {
       },
     }
   );
+
   if(!lookupRes.ok) {
     const errorText = await lookupRes.text();
     throw new Error(`Confluence Page Lookup Error (${lookupRes.status}): ${errorText}`);
   }
   const LookupData = await lookupRes.json();
-  const existingPage = (LookupData.results || []).find(
-    (page) => page.title === title
+    const existingPage = (LookupData.results || []).find(
+    (page) => page.title?.trim().toLowerCase() === cleanTitle.toLowerCase()
   );
+
   let response;
   let actionLabel;
   if(existingPage) {
@@ -506,7 +505,7 @@ async function createConfluenceADR(spaceKey, title, adrContent) {
     const updateBodyData = {
       id: existingPage.id,
       status: 'current',
-      title: title,
+      title: cleanTitle,
       spaceId: targetSpace.id,
       body: {
         representation: 'storage',
@@ -530,7 +529,7 @@ async function createConfluenceADR(spaceKey, title, adrContent) {
     const bodyData = {
       spaceId: targetSpace.id,
       status: 'current',
-      title: title,
+      title: cleanTitle,
       body: {
         representation: 'storage',
         value: adrContent
