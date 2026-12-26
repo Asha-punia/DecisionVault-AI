@@ -6,7 +6,7 @@ Built for **Codegeist 2026** (*"Build with context. Ship with confidence."*)
 **Category:** Apps for Software Teams · **Bonus Prize:** Best Agents – Rovo/Assignable agents
 
 * **App ID:** `bbf5a374-6df5-4c6f-bb2f-1f13aac8fd3e`
-*Installation link is provided in the Devpost submission for Codegeist 2026 judging (public release after Feb 15, 2027).*
+* *Installation link is provided in the Devpost submission for Codegeist 2026 judging (public release after Feb 15, 2027).*
 * **Demo Video (YouTube):** [Watch Demo Video](https://youtu.be/FwAeShtDI-c)
 
 ---
